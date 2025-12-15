@@ -1,0 +1,447 @@
+
+    <!-- LOGIC -->
+    <script>
+        // --- State Management ---
+        const APP_KEY = 'mnafea_nexus_v1';
+        let state = {
+            clients: JSON.parse(localStorage.getItem(`${APP_KEY}_clients`)) || [],
+            proposalMonths: [],
+            customFields: [], // Store custom fields for proposals
+            forecastData: null
+        };
+
+        // --- Init ---
+        document.addEventListener('DOMContentLoaded', () => {
+            lucide.createIcons();
+            updateDashboard();
+            renderCRM();
+            
+            // Add initial month for proposal if empty
+            if(document.getElementById('proposal-months-container').children.length === 0) {
+                addNewMonth();
+            }
+        });
+
+        // --- Navigation ---
+        function switchTab(tabId) {
+            // Hide all views
+            document.querySelectorAll('[id^="view-"]').forEach(el => {
+                el.classList.add('hidden');
+            });
+            
+            // Show selected view
+            const target = document.getElementById(`view-${tabId}`);
+            if (target) {
+                target.classList.remove('hidden');
+                // Retrigger animations
+                target.classList.remove('animate-fade-in');
+                void target.offsetWidth; 
+                target.classList.add('animate-fade-in');
+            }
+
+            // Update Nav State
+            document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+            const navBtn = document.getElementById(`nav-${tabId}`);
+            if(navBtn) navBtn.classList.add('active');
+
+            // Refresh data if needed
+            if(tabId === 'dashboard') updateDashboard();
+        }
+
+        // --- Toast System ---
+        function showToast(title, message, type = 'success') {
+            const toast = document.getElementById('toast');
+            const icon = document.getElementById('toast-icon');
+            const titleEl = document.getElementById('toast-title');
+            const msgEl = document.getElementById('toast-message');
+
+            titleEl.textContent = title;
+            msgEl.textContent = message;
+
+            if (type === 'success') {
+                icon.innerHTML = '<polyline points="20 6 9 17 4 12"></polyline>';
+                toast.className = `fixed top-6 left-6 z-[100] transform transition-all duration-300 translate-x-0 glass-panel px-6 py-4 rounded-lg flex items-center gap-3 border-r-4 border-success`;
+                icon.className = "text-success w-6 h-6";
+            } else {
+                icon.innerHTML = '<circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line>';
+                toast.className = `fixed top-6 left-6 z-[100] transform transition-all duration-300 translate-x-0 glass-panel px-6 py-4 rounded-lg flex items-center gap-3 border-r-4 border-error`;
+                icon.className = "text-error w-6 h-6";
+            }
+            
+            lucide.createIcons();
+
+            setTimeout(() => {
+                toast.classList.add('translate-x-[-200%]');
+            }, 3000);
+        }
+
+        // --- CRM Logic ---
+        function renderCRM() {
+            const grid = document.getElementById('crm-grid');
+            const search = document.getElementById('crm-search').value.toLowerCase();
+            const filter = document.getElementById('crm-filter').value;
+            
+            grid.innerHTML = '';
+            
+            const filtered = state.clients.filter(c => {
+                const matchesSearch = c.name.toLowerCase().includes(search) || c.phone.includes(search);
+                const matchesFilter = filter === 'all' || c.status === filter;
+                return matchesSearch && matchesFilter;
+            });
+
+            if(filtered.length === 0) {
+                grid.innerHTML = `<div class="col-span-full text-center p-10 text-text-muted">لا يوجد عملاء مطابقين للبحث</div>`;
+                return;
+            }
+
+            filtered.forEach(client => {
+                const statusColors = {
+                    'Lead': 'bg-warning/20 text-warning border-warning/30',
+                    'Active': 'bg-accent-DEFAULT/20 text-accent-DEFAULT border-accent-DEFAULT/30',
+                    'Successful Sale': 'bg-success/20 text-success border-success/30'
+                };
+                
+                const card = document.createElement('div');
+                card.className = 'glass-card p-5 rounded-xl relative group';
+                card.innerHTML = `
+                    <div class="flex justify-between items-start mb-4">
+                        <div class="w-12 h-12 rounded-full bg-primary-light flex items-center justify-center text-xl font-bold text-accent-DEFAULT border border-accent-DEFAULT/20">
+                            ${client.name.charAt(0)}
+                        </div>
+                        <span class="px-3 py-1 rounded-full text-xs font-bold border ${statusColors[client.status] || 'bg-gray-500/20'}">
+                            ${client.status === 'Successful Sale' ? 'مبيعة ناجحة' : (client.status === 'Active' ? 'نشط' : 'فرصة')}
+                        </span>
+                    </div>
+                    <h3 class="text-lg font-bold text-white mb-1">${client.name}</h3>
+                    <p class="text-sm text-text-muted mb-4">${client.category || 'غير محدد'}</p>
+                    
+                    <div class="space-y-2 text-sm text-text-muted/80">
+                        <div class="flex items-center"><i data-lucide="phone" class="w-4 h-4 ml-2 opacity-70"></i> ${client.phone}</div>
+                        <div class="flex items-center"><i data-lucide="calendar" class="w-4 h-4 ml-2 opacity-70"></i> ${new Date(client.createdAt).toLocaleDateString('ar-SA')}</div>
+                    </div>
+                    
+                    <div class="mt-4 pt-4 border-t border-white/5 flex gap-2">
+                        <button onclick="deleteClient('${client.id}')" class="p-2 rounded hover:bg-error/20 hover:text-error transition-colors"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                        <button onclick="loadClientToProposal('${client.id}')" class="flex-1 py-2 bg-white/5 hover:bg-accent-DEFAULT hover:text-primary-DEFAULT rounded font-bold text-xs transition-colors">إنشاء عرض</button>
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+            lucide.createIcons();
+        }
+
+        function saveClient() {
+            const name = document.getElementById('modal-client-name').value;
+            const phone = document.getElementById('modal-client-phone').value;
+            
+            if(!name) return showToast('خطأ', 'يرجى إدخال اسم العميل', 'error');
+
+            const newClient = {
+                id: Date.now().toString(),
+                name,
+                phone,
+                status: document.getElementById('modal-client-status').value,
+                category: document.getElementById('modal-client-category').value,
+                notes: document.getElementById('modal-client-notes').value,
+                createdAt: new Date().toISOString()
+            };
+
+            state.clients.unshift(newClient);
+            localStorage.setItem(`${APP_KEY}_clients`, JSON.stringify(state.clients));
+            
+            closeModal('client-modal');
+            renderCRM();
+            updateDashboard();
+            showToast('تم الحفظ', `تم إضافة العميل ${name}`);
+            
+            // Log activity
+            logActivity(`إضافة عميل جديد: ${name}`);
+        }
+
+        function deleteClient(id) {
+            if(confirm('هل أنت متأكد من حذف هذا العميل؟')) {
+                state.clients = state.clients.filter(c => c.id !== id);
+                localStorage.setItem(`${APP_KEY}_clients`, JSON.stringify(state.clients));
+                renderCRM();
+                updateDashboard();
+                showToast('تم الحذف', 'تم حذف العميل بنجاح');
+            }
+        }
+
+        // --- Proposals Logic ---
+        function addNewMonth() {
+            const container = document.getElementById('proposal-months-container');
+            const monthId = Date.now();
+            const monthCount = container.children.length + 1;
+            
+            const monthHtml = `
+                <div class="glass-panel rounded-xl p-0 overflow-hidden" id="month-${monthId}">
+                    <div class="p-4 bg-primary-dark/50 border-b border-accent-DEFAULT/10 flex justify-between items-center cursor-pointer" onclick="this.nextElementSibling.classList.toggle('hidden')">
+                        <h3 class="font-bold text-accent-DEFAULT">الشهر ${monthCount}</h3>
+                        <div class="flex items-center gap-2">
+                            <button onclick="event.stopPropagation(); removeMonth('${monthId}')" class="text-error hover:bg-error/10 p-1 rounded"><i data-lucide="trash" class="w-4 h-4"></i></button>
+                            <i data-lucide="chevron-down" class="w-5 h-5 text-text-muted"></i>
+                        </div>
+                    </div>
+                    <div class="p-4 space-y-4">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 services-list-${monthId}">
+                            <!-- Services checkboxes -->
+                            ${getServicesHTML(monthId)}
+                        </div>
+                    </div>
+                </div>
+            `;
+            container.insertAdjacentHTML('beforeend', monthHtml);
+            lucide.createIcons();
+        }
+
+        function getServicesHTML(monthId) {
+            const services = [
+                {id: 'web', name: 'تصميم وتطوير موقع إلكتروني'},
+                {id: 'seo', name: 'تحسين محركات البحث (SEO)'},
+                {id: 'ads', name: 'إدارة الحملات الإعلانية'},
+                {id: 'social', name: 'إدارة حسابات التواصل الاجتماعي'},
+                {id: 'design', name: 'تصميم جرافيك وهوية بصرية'}
+            ];
+            
+            return services.map(s => `
+                <label class="flex items-center p-3 rounded-lg border border-accent-DEFAULT/10 hover:bg-white/5 cursor-pointer transition-colors">
+                    <input type="checkbox" class="w-5 h-5 accent-accent-DEFAULT rounded bg-transparent border-accent-DEFAULT" name="service_${monthId}" value="${s.name}">
+                    <span class="mr-3 font-medium text-sm">${s.name}</span>
+                </label>
+            `).join('');
+        }
+
+        function removeMonth(id) {
+            document.getElementById(`month-${id}`).remove();
+        }
+
+        function loadClientToProposal(id) {
+            const client = state.clients.find(c => c.id === id);
+            if(client) {
+                document.getElementById('prop-client-name').value = client.name;
+                document.getElementById('prop-business-type').value = client.category;
+                switchTab('proposals');
+                showToast('تم النقل', 'تم نقل بيانات العميل لمنشئ العروض');
+            }
+        }
+
+        function addCustomField() {
+            const labelInput = document.getElementById('custom-field-label');
+            const valueInput = document.getElementById('custom-field-value');
+            const label = labelInput.value.trim();
+            const value = valueInput.value.trim();
+
+            if (!label || !value) {
+                showToast('تنبيه', 'يرجى إدخال اسم الحقل والقيمة', 'error');
+                return;
+            }
+
+            state.customFields.push({ label, value });
+            renderCustomFields();
+            
+            labelInput.value = '';
+            valueInput.value = '';
+        }
+
+        function removeCustomField(index) {
+            state.customFields.splice(index, 1);
+            renderCustomFields();
+        }
+
+        function renderCustomFields() {
+            const container = document.getElementById('proposal-custom-fields-container');
+            container.innerHTML = '';
+
+            state.customFields.forEach((field, index) => {
+                const el = document.createElement('div');
+                el.className = 'flex justify-between items-center bg-white/5 px-4 py-2 rounded-lg text-sm';
+                el.innerHTML = `
+                    <div>
+                        <span class="text-accent-DEFAULT font-bold ml-1">${field.label}:</span>
+                        <span class="text-text-muted">${field.value}</span>
+                    </div>
+                    <button onclick="removeCustomField(${index})" class="text-error hover:bg-error/10 p-1 rounded transition-colors"><i data-lucide="x" class="w-3 h-3"></i></button>
+                `;
+                container.appendChild(el);
+            });
+            lucide.createIcons();
+        }
+
+        function exportProposal() {
+            const clientName = document.getElementById('prop-client-name').value;
+            if(!clientName) return showToast('خطأ', 'يرجى إدخال اسم العميل', 'error');
+
+            // Generate Custom Fields HTML for Print
+            const customFieldsHtml = state.customFields.map(f => 
+                `<p><strong>${f.label}:</strong> ${f.value}</p>`
+            ).join('');
+
+            const printContent = document.createElement('div');
+            printContent.innerHTML = `
+                <div style="direction: rtl; font-family: 'Cairo', sans-serif; padding: 40px; color: #000;">
+                    <div style="text-align: center; margin-bottom: 40px; border-bottom: 2px solid #501323; padding-bottom: 20px;">
+                        <img src="https://mnafea.sa/wp-content/uploads/2025/06/Layer_1.png" style="height: 60px; margin: 0 auto;">
+                        <h1 style="color: #501323; font-size: 24px; margin-top: 20px;">عرض فني ومالي</h1>
+                        <p style="color: #666;">مقدم إلى: ${clientName}</p>
+                    </div>
+                    
+                    <div style="margin-bottom: 30px;">
+                        <h3 style="color: #D5C5A0; background: #501323; padding: 10px; border-radius: 5px;">ملخص المشروع</h3>
+                        <p><strong>النشاط:</strong> ${document.getElementById('prop-business-type').value}</p>
+                        <p><strong>الهدف:</strong> ${document.getElementById('prop-goal').value}</p>
+                        ${customFieldsHtml}
+                    </div>
+
+                    ${Array.from(document.querySelectorAll('[id^="month-"]')).map((m, idx) => {
+                        const services = Array.from(m.querySelectorAll('input:checked')).map(i => `<li>${i.value}</li>`).join('');
+                        if(!services) return '';
+                        return `
+                            <div style="margin-bottom: 20px; border: 1px solid #ddd; padding: 15px; border-radius: 8px;">
+                                <h4 style="color: #501323; margin-top: 0;">الشهر ${idx + 1}</h4>
+                                <ul style="margin-right: 20px;">${services}</ul>
+                            </div>
+                        `;
+                    }).join('')}
+                    
+                    <div style="margin-top: 50px; text-align: center; font-size: 12px; color: #999;">
+                        وكالة منافع للدعاية والإعلان - المملكة العربية السعودية
+                    </div>
+                </div>
+            `;
+
+            const win = window.open('', '', 'width=800,height=900');
+            win.document.write('<html><head><title>عرض سعر - منافع</title><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap" rel="stylesheet"><style>body{margin:0;}</style></head><body>');
+            win.document.write(printContent.innerHTML);
+            win.document.write('</body></html>');
+            win.document.close();
+            win.focus();
+            setTimeout(() => { win.print(); win.close(); }, 500);
+            
+            logActivity(`تصدير عرض للعميل: ${clientName}`);
+        }
+
+        // --- Forecast Logic ---
+        function calculateForecast() {
+            const orders = parseFloat(document.getElementById('fc-orders').value) || 0;
+            const aov = parseFloat(document.getElementById('fc-aov').value) || 0;
+            const cogs = parseFloat(document.getElementById('fc-cogs').value) || 0;
+            const cpa = parseFloat(document.getElementById('fc-cpa').value) || 0;
+
+            const totalSales = orders * aov * 12; // Simple 12 month projection
+            const totalAds = orders * cpa * 12;
+            const productCosts = orders * cogs * 12;
+            const netProfit = totalSales - totalAds - productCosts;
+            const roas = totalAds > 0 ? (totalSales / totalAds).toFixed(2) : 0;
+
+            // Animate Numbers
+            document.getElementById('fc-total-sales').innerText = new Intl.NumberFormat('ar-SA', { style: 'currency', currency: 'SAR', maximumSignificantDigits: 3 }).format(totalSales);
+            document.getElementById('fc-total-ads').innerText = new Intl.NumberFormat('ar-SA', { style: 'currency', currency: 'SAR', maximumSignificantDigits: 3 }).format(totalAds);
+            document.getElementById('fc-net-profit').innerText = new Intl.NumberFormat('ar-SA', { style: 'currency', currency: 'SAR', maximumSignificantDigits: 3 }).format(netProfit);
+            document.getElementById('fc-roas').innerText = roas + 'x';
+
+            updateChart([netProfit * 0.1, netProfit * 0.2, netProfit * 0.4, netProfit * 0.8, netProfit]);
+        }
+
+        function applyScenario() {
+            const type = document.getElementById('fc-scenario').value;
+            const inputs = {
+                realistic: { orders: 1000, cpa: 30 },
+                optimistic: { orders: 1500, cpa: 25 },
+                hard: { orders: 800, cpa: 45 }
+            };
+            
+            document.getElementById('fc-orders').value = inputs[type].orders;
+            document.getElementById('fc-cpa').value = inputs[type].cpa;
+            
+            const desc = {
+                realistic: "القيم الافتراضية بناءً على المعطيات الحالية",
+                optimistic: "نمو 50% في الطلبات وتحسن 15% في التكلفة",
+                hard: "انخفاض 20% في السوق وارتفاع تكاليف الإعلان"
+            };
+            document.getElementById('fc-scenario-desc').textContent = desc[type];
+            calculateForecast();
+        }
+
+        let chartInstance = null;
+        function updateChart(dataPoints) {
+            const ctx = document.getElementById('forecastChart').getContext('2d');
+            if(chartInstance) chartInstance.destroy();
+
+            chartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: ['Q1', 'Q2', 'Q3', 'Q4', 'Total'],
+                    datasets: [{
+                        label: 'نمو صافي الربح التراكمي',
+                        data: dataPoints,
+                        borderColor: '#D5C5A0',
+                        backgroundColor: 'rgba(213, 197, 160, 0.1)',
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#C8BAA8' } },
+                        x: { grid: { display: false }, ticks: { color: '#C8BAA8' } }
+                    }
+                }
+            });
+        }
+
+        // --- Dashboard & Utils ---
+        function updateDashboard() {
+            document.getElementById('dash-total-clients').textContent = state.clients.length;
+            document.getElementById('dash-sales').textContent = state.clients.filter(c => c.status === 'Successful Sale').length;
+            document.getElementById('dash-pending-tasks').textContent = Math.floor(Math.random() * 5); // Mock data for now
+            
+            renderActivities();
+        }
+
+        function logActivity(text) {
+            const activities = JSON.parse(localStorage.getItem(`${APP_KEY}_activities`)) || [];
+            activities.unshift({ text, time: new Date().toISOString() });
+            if(activities.length > 5) activities.pop();
+            localStorage.setItem(`${APP_KEY}_activities`, JSON.stringify(activities));
+            renderActivities();
+        }
+
+        function renderActivities() {
+            const container = document.getElementById('dash-recent-activities');
+            const activities = JSON.parse(localStorage.getItem(`${APP_KEY}_activities`)) || [];
+            
+            if(activities.length === 0) return;
+
+            container.innerHTML = activities.map(a => `
+                <div class="flex items-start text-sm border-b border-white/5 pb-2">
+                    <div class="w-2 h-2 rounded-full bg-accent-DEFAULT mt-1.5 ml-3 flex-shrink-0"></div>
+                    <div>
+                        <p class="text-text-main">${a.text}</p>
+                        <p class="text-xs text-text-muted opacity-60">${new Date(a.time).toLocaleTimeString('ar-SA')}</p>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // --- Modal Utils ---
+        window.openModal = (id) => {
+            const modal = document.getElementById(id);
+            modal.classList.remove('hidden');
+            setTimeout(() => {
+                modal.firstElementChild.classList.remove('scale-95', 'opacity-0');
+                modal.firstElementChild.classList.add('scale-100', 'opacity-100');
+            }, 10);
+        };
+
+        window.closeModal = (id) => {
+            const modal = document.getElementById(id);
+            modal.firstElementChild.classList.remove('scale-100', 'opacity-100');
+            modal.firstElementChild.classList.add('scale-95', 'opacity-0');
+            setTimeout(() => modal.classList.add('hidden'), 300);
+        };
+    </script>
